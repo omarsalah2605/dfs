@@ -1,0 +1,118 @@
+name: CI/CD
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency: ci-${{ github.ref }}
+
+jobs:
+  lint:
+    name: 1 Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - name: Shared files are in sync
+        run: bash scripts/sync_common.sh && git diff --exit-code
+
+  unit:
+    name: 2 Unit tests (${{ matrix.service }})
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [auth, metadata, storage, registry, replication]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+        working-directory: services/${{ matrix.service }}
+
+  integration:
+    name: 3 Integration test (upload, failure, recovery, download)
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests
+
+  docker:
+    name: 4-5 Docker build and push (${{ matrix.service }})
+    needs: integration
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    strategy:
+      matrix:
+        service: [auth, metadata, storage, registry, replication]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 4 Docker build
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dfs-${{ matrix.service }}:${{ github.sha }}
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build -t "$IMAGE" services/${{ matrix.service }}
+      - name: 5 Push to GHCR
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push "$IMAGE"
+
+  deploy:
+    name: 6-8 Deploy to Minikube, smoke test, tag release
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions: {contents: write, packages: write}
+    env:
+      SERVICES: auth metadata storage registry replication
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Log in to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)" >> "$GITHUB_ENV"
+      - name: Start Minikube (staging)
+        uses: medyagh/setup-minikube@latest
+      - name: Load images into Minikube
+        run: |
+          for tag in ${{ github.sha }} $PREVIOUS; do
+            for s in $SERVICES; do
+              docker pull "$REGISTRY/dfs-$s:$tag"
+              minikube image load "$REGISTRY/dfs-$s:$tag"
+            done
+          done
+      - name: Deploy the previous release first (gives rollback a target)
+        if: env.PREVIOUS != ''
+        run: bash scripts/deploy.sh "$REGISTRY" "$PREVIOUS"
+      - name: 6 Deploy this version
+        run: bash scripts/deploy.sh "$REGISTRY" "${{ github.sha }}"
+      - name: 7 Smoke test
+        run: bash scripts/smoke.sh
+      - name: Rollback
+        if: failure() && env.PREVIOUS != ''
+        run: bash scripts/rollback.sh && bash scripts/smoke.sh
+      - name: Show cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n dfs get pods -o wide
+          kubectl -n dfs get events --sort-by=.lastTimestamp | tail -40
+      - name: 8 Tag release
+        run: |
+          VERSION=v1.0.${{ github.run_number }}
+          for s in $SERVICES; do
+            docker tag "$REGISTRY/dfs-$s:${{ github.sha }}" "$REGISTRY/dfs-$s:$VERSION"
+            docker push "$REGISTRY/dfs-$s:$VERSION"
+          done
+          git tag "$VERSION"
+          git push origin "$VERSION"

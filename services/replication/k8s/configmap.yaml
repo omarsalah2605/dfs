@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: replication-config
+  namespace: dfs
+  labels: {app: replication}
+data:
+  SERVICE_NAME: "replication"
+  METADATA_URL: "http://metadata:8000"
+  REGISTRY_URL: "http://registry:8000"
+  REPLICATION_FACTOR: "2"
+  SCAN_INTERVAL_SECONDS: "15"
+  MAX_ATTEMPTS: "5"

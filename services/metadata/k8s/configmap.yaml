@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metadata-config
+  namespace: dfs
+  labels: {app: metadata}
+data:
+  SERVICE_NAME: "metadata"
+  AUTH_URL: "http://auth:8000"
+  REGISTRY_URL: "http://registry:8000"
+  REPLICATION_URL: "http://replication:8000"
+  CHUNK_SIZE_BYTES: "1048576"

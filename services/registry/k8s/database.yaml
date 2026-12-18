@@ -1,0 +1,51 @@
+# PostgreSQL that only the registry service uses.
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry-db
+  namespace: dfs
+spec:
+  selector: {app: registry-db}
+  ports:
+    - {port: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: registry-db
+  namespace: dfs
+spec:
+  serviceName: registry-db
+  replicas: 1
+  selector:
+    matchLabels: {app: registry-db}
+  template:
+    metadata:
+      labels: {app: registry-db}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - {containerPort: 5432}
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_USER
+              valueFrom: {secretKeyRef: {name: registry-secret, key: POSTGRES_USER}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: registry-secret, key: POSTGRES_PASSWORD}}
+            - name: POSTGRES_DB
+              valueFrom: {secretKeyRef: {name: registry-secret, key: POSTGRES_DB}}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, registry]}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 256Mi}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 1Gi}}

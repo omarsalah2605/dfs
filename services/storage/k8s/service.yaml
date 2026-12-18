@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage
+  namespace: dfs
+  labels: {app: storage}
+spec:
+  type: ClusterIP
+  clusterIP: None # headless: gives every pod its own name, e.g. storage-0.storage
+  selector: {app: storage}
+  ports:
+    - {name: http, port: 8000, targetPort: 8000}

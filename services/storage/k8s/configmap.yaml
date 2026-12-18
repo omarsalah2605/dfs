@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: storage-config
+  namespace: dfs
+  labels: {app: storage}
+data:
+  SERVICE_NAME: "storage"
+  REGISTRY_URL: "http://registry:8000"
+  HEARTBEAT_SECONDS: "5"
+  DATA_DIR: "/data/chunks"
+  DATABASE_URL: "sqlite:////data/node.db"
