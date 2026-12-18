@@ -29,3 +29,5 @@ Roll back with `bash scripts/rollback.sh`.
 
 The values in `secret.yaml` are for development only. Change them before any real deployment.
 `services/shared` is the master copy of the common files. Edit there, then run `bash scripts/sync_common.sh`.
+
+Author: Omar Mohamed Salah (22100826)
